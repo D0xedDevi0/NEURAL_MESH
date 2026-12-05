@@ -488,6 +488,19 @@ class ProvenanceLedger:
             return conn.query_all(sql, params)
         return conn.execute(sql, params).fetchall()
 
+    def _one(self, sql: str, params: tuple = ()):
+        """Single-row read, materialised under the connection's lock.
+
+        ``.execute(...).fetchone()`` on the shared connection reads outside the
+        lock: a concurrent statement between execute and fetch corrupts the
+        cursor, surfacing as ``IndexError: tuple index out of range``. That
+        killed /mesh/dream mid-consolidation, so single-row reads go here.
+        """
+        db = self.conn
+        if hasattr(db, "query_one"):
+            return db.query_one(sql, params)
+        return db.execute(sql, params).fetchone()
+
     def _ensure_schema(self) -> None:
         self.conn.executescript(_SCHEMA)
         self.conn.commit()
@@ -589,9 +602,9 @@ class ProvenanceLedger:
         if not force and self._digest_cache.get(node_id, _MISS) == digest:
             return None
         if not force and node_id not in self._digest_cache:
-            last = self.conn.execute(
+            last = self._one(
                 "SELECT digest FROM ledger WHERE node_id=? ORDER BY seq DESC LIMIT 1",
-                (node_id,)).fetchone()
+                (node_id,))
             if last is not None and last["digest"] == digest:
                 self._digest_cache[node_id] = digest
                 return None
@@ -610,7 +623,7 @@ class ProvenanceLedger:
 
     # -- read ---------------------------------------------------------------
     def tail(self) -> LedgerEntry | None:
-        row = self.conn.execute("SELECT * FROM ledger ORDER BY seq DESC LIMIT 1").fetchone()
+        row = self._one("SELECT * FROM ledger ORDER BY seq DESC LIMIT 1")
         return self._entry(row) if row else None
 
     def entries(self, limit: int | None = None, node_id: str = "",
@@ -648,10 +661,10 @@ class ProvenanceLedger:
                            sig=get("sig") or "")
 
     def count(self) -> int:
-        return int(self.conn.execute("SELECT COUNT(*) AS c FROM ledger").fetchone()["c"])
+        return int(self._one("SELECT COUNT(*) AS c FROM ledger")["c"])
 
     def chain_id(self) -> str:
-        row = self.conn.execute("SELECT entry_hash FROM ledger WHERE seq=1").fetchone()
+        row = self._one("SELECT entry_hash FROM ledger WHERE seq=1")
         return row["entry_hash"] if row else ""
 
     def head(self) -> dict:
@@ -672,10 +685,10 @@ class ProvenanceLedger:
         for row in self._rows("SELECT op, COUNT(*) AS c FROM ledger GROUP BY op"):
             by_op[row["op"]] = int(row["c"])
         h = self.head()
-        signed = int(self.conn.execute(
-            "SELECT COUNT(*) AS c FROM ledger WHERE sig != ''").fetchone()["c"])
-        unsigned = int(self.conn.execute(
-            "SELECT COUNT(*) AS c FROM ledger WHERE sig = ''").fetchone()["c"])
+        signed = int(self._one(
+            "SELECT COUNT(*) AS c FROM ledger WHERE sig != ''")["c"])
+        unsigned = int(self._one(
+            "SELECT COUNT(*) AS c FROM ledger WHERE sig = ''")["c"])
         return {"entries": h["entries"], "by_op": by_op, "head_seq": h["seq"],
                 "chain_id": h["chain_id"], "anchored": h["anchored"],
                 "anchor_seq": h["anchor_seq"], "scheme": SCHEME,
@@ -988,7 +1001,7 @@ class ProvenanceLedger:
     # ------------------------------------------------------------------ #
     def anchor_record(self) -> dict | None:
         try:
-            row = self.conn.execute("SELECT * FROM ledger_anchor WHERE id=1").fetchone()
+            row = self._one("SELECT * FROM ledger_anchor WHERE id=1")
         except Exception:
             return None
         if row is None:
