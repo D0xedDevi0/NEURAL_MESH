@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NEURAL_MESH — Brain & Spine · v0.33.0</title>
+<title>NEURAL_MESH — Brain & Spine · v0.50.0</title>
 <meta name="description" content="NEURAL_MESH — a self-organizing, self-forgetting agentic memory mesh for AI agents. Live 3D brain with firing synapses, plus the Spine: D0xed Devs' full agentic pipeline built into a humanoid digital body.">
 <link rel="canonical" href="https://api.d0xeddev.com/brain">
 <meta name="theme-color" content="#000818">
@@ -20,13 +20,13 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:type" content="image/png">
-<meta property="og:image:alt" content="NEURAL_MESH brain mesh + agentic spine, v0.33.0">
+<meta property="og:image:alt" content="NEURAL_MESH brain mesh + agentic spine, v0.50.0">
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="NEURAL_MESH — Brain & Spine">
 <meta name="twitter:description" content="Firing-synapse brain + the Spine: D0xed Devs' agentic pipeline in a humanoid body. Drag it.">
 <meta name="twitter:image" content="https://api.d0xeddev.com/brain/og.png">
-<meta name="twitter:image:alt" content="NEURAL_MESH brain mesh + agentic spine, v0.33.0">
+<meta name="twitter:image:alt" content="NEURAL_MESH brain mesh + agentic spine, v0.50.0">
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   body { background:#000818; color:#d0d6e0; font-family:'Inter',system-ui,-apple-system,sans-serif; overflow:hidden; height:100vh; width:100vw; }
@@ -146,14 +146,14 @@
 <div id="hud">
   <div class="brand">
     <h1>NEURAL_MESH</h1>
-    <span class="ver" id="version">v0.33.0</span>
-    <a class="repolink" href="https://github.com/BasedNUKEM/NEURAL_MESH" target="_blank" rel="noopener">github ↗</a>
+    <span class="ver" id="version">v0.50.0</span>
+    <a class="repolink" href="https://github.com/D0xedDevi0/NEURAL_MESH" target="_blank" rel="noopener">github ↗</a>
   </div>
   <div id="stats-grid">
-    <div class="hud-card"><div class="label">Nodes</div><div class="value" id="nodes-val">—</div><div class="sub">active mesh</div></div>
-    <div class="hud-card"><div class="label">Consolidated</div><div class="value" id="cold-val">—</div><div class="sub">cold lane</div></div>
+    <div class="hud-card"><div class="label">Nodes</div><div class="value" id="nodes-val">—</div><div class="sub" id="nodes-sub">live mesh</div></div>
     <div class="hud-card"><div class="label">Hot</div><div class="value" id="hot-val">—</div><div class="sub">lane</div></div>
-    <div class="hud-card"><div class="label">Links</div><div class="value" id="links-val">—</div><div class="sub">mesh edges</div></div>
+    <div class="hud-card"><div class="label">Cold</div><div class="value" id="cold-val">—</div><div class="sub">lane</div></div>
+    <div class="hud-card"><div class="label">Links</div><div class="value" id="links-val">—</div><div class="sub">unique edges</div></div>
   </div>
 </div>
 
@@ -298,11 +298,18 @@ async function fetchMesh() {
         if (strength > 0.3) { seenL.add(key); meshData.links.push({ a: a.id, b: b.id, strength }); }
       }
     }
-    document.getElementById('nodes-val').textContent = nodes.length;
-    document.getElementById('hot-val').textContent = nodes.filter(n=>n.lane==='hot').length;
-    document.getElementById('cold-val').textContent = (statsRes.consolidated || nodes.filter(n=>n.lane==='cold').length);
-    document.getElementById('links-val').textContent = meshData.links.length;
-    document.getElementById('version').textContent = 'v'+(statsRes.version||'0.33.0');
+    document.getElementById('version').textContent = 'v'+(statsRes.version||'0.50.0');
+    document.title = 'NEURAL_MESH — Brain & Spine · v'+(statsRes.version||'0.50.0');
+    const fmt = (n) => Number(n||0).toLocaleString();
+    const activeN = statsRes.active_nodes ?? nodes.length;
+    const totalN = statsRes.total_nodes ?? nodes.length;
+    document.getElementById('nodes-val').textContent = fmt(totalN);
+    document.getElementById('nodes-sub').textContent =
+      fmt(activeN)+' active · '+fmt(statsRes.consolidated ?? Math.max(0,totalN-activeN))+' consolidated';
+    document.getElementById('hot-val').textContent = fmt(statsRes.hot_nodes ?? nodes.filter(n=>n.lane==='hot').length);
+    document.getElementById('cold-val').textContent = fmt(statsRes.cold_nodes ?? nodes.filter(n=>n.lane==='cold').length);
+    const edgeN = statsRes.links_unique ?? statsRes.links_directed ?? meshData.links.length;
+    document.getElementById('links-val').textContent = fmt(edgeN);
     buildBrainVisuals();
     buildSpineVisuals();
   } catch(e) { console.warn('Mesh fetch:', e.message); }

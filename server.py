@@ -1049,6 +1049,59 @@ def public_mesh():
         "results": results,
     })
 
+_EDGE_CACHE = {"ts": 0.0, "directed": None, "unique": None, "computing": False}
+_EDGE_CACHE_LOCK = threading.Lock()
+_EDGE_CACHE_TTL = 900.0
+
+
+def _refresh_edge_unique():
+    """Dedupe undirected edges off the request path (~9s at 6.5k nodes)."""
+    import json as _json, time as _time
+    unique = None
+    try:
+        rows = mesh.db.execute("SELECT id, links FROM nodes").fetchall()
+        pairs = set()
+        for r in rows:
+            links = _json.loads(r["links"]) if r["links"] else {}
+            if not isinstance(links, dict):
+                continue
+            nid = r["id"]
+            for other in links:
+                pairs.add((nid, other) if nid < other else (other, nid))
+        unique = len(pairs)
+    except Exception:
+        unique = None
+    with _EDGE_CACHE_LOCK:
+        if unique is not None:
+            _EDGE_CACHE["unique"] = unique
+            _EDGE_CACHE["ts"] = _time.time()
+        _EDGE_CACHE["computing"] = False
+
+
+def _edge_counts():
+    """Return (directed_links, unique_undirected_edges) for the live store.
+
+    The directed count comes from SQLite's JSON1 parser (~250ms, fresh every
+    call while the edge cache is warm). The undirected dedupe is refreshed in
+    a background thread and served stale-while-revalidate.
+    """
+    import time as _time
+    try:
+        directed = int(mesh.db.execute(
+            "SELECT COALESCE(SUM((SELECT COUNT(*) FROM json_each(nodes.links))), 0) FROM nodes"
+        ).fetchone()[0])
+    except Exception:
+        directed = 0
+    with _EDGE_CACHE_LOCK:
+        _EDGE_CACHE["directed"] = directed
+        fresh = (_EDGE_CACHE["unique"] is not None
+                 and _time.time() - float(_EDGE_CACHE["ts"] or 0.0) < _EDGE_CACHE_TTL)
+        if not fresh and not _EDGE_CACHE["computing"]:
+            _EDGE_CACHE["computing"] = True
+            threading.Thread(target=_refresh_edge_unique, daemon=True).start()
+        return directed, _EDGE_CACHE["unique"]
+
+
 @app.route("/mesh/stats", methods=["GET"])
 def mesh_stats():
     """Public stats for dashboard — node count, types, provenance breakdown."""
@@ -1058,7 +1111,10 @@ def mesh_stats():
     cur = mesh.db.execute("SELECT meta FROM nodes")
     all_meta = [json.loads(r["meta"]) if r["meta"] else {} for r in cur.fetchall()]
     active = len([m for m in all_meta if not m.get("superseded_by")])
+    hot = len([m for m in all_meta if m.get("lane") == "hot"])
+    cold = len([m for m in all_meta if m.get("lane") == "cold"])
     quarantined = len([m for m in all_meta if m.get("lane") == "quarantine"])
+    links_directed, links_unique = _edge_counts()
 
     prov_counts = {}
     for m in all_meta:
@@ -1073,7 +1129,11 @@ def mesh_stats():
         "total_nodes": total,
         "active_nodes": active,
         "consolidated": total - active,
+        "hot_nodes": hot,
+        "cold_nodes": cold,
         "quarantined": quarantined,
+        "links_directed": links_directed,
+        "links_unique": links_unique,
         "version": __version__,
         "provenance_breakdown": provenance_breakdown,
         "ledger": mesh.ledger_head(),
