@@ -1008,21 +1008,36 @@ def stamp():
 @app.route("/mesh/public", methods=["GET"])
 def public_mesh():
     """Public read-only feed for community dashboard. No auth, rate-limited.
-    Query params: q (search), limit (default 10, max 300)"""
+    Query params: q (search), limit (default 10, max 300; 450 when stratified=1),
+    stratified (1 = span all memory types/epochs + return real intra-sample links)."""
     q = request.args.get("q", "")
+    stratified = request.args.get("stratified", "") in {"1", "true", "yes"}
+    max_cap = 450 if stratified else 300
     try:
-        limit = min(int(request.args.get("limit", 10)), 300)
+        limit = min(int(request.args.get("limit", 10)), max_cap)
     except ValueError:
         limit = 10
 
-    cur = mesh.db.execute(
-        "SELECT id, content, type, meta FROM nodes ORDER BY id DESC LIMIT ?",
-        (limit,)
-    )
-    rows = cur.fetchall()
+    import json
+    if stratified and not q:
+        total_cnt = mesh.db.execute("SELECT COUNT(*) FROM nodes").fetchone()[0] or 1
+        stride = max(1, total_cnt // max(1, limit))
+        cur = mesh.db.execute(
+            "SELECT id, content, type, links, meta FROM nodes "
+            "WHERE type != 'semantic' OR (rowid % ? = 0) "
+            "ORDER BY rowid DESC LIMIT ?",
+            (stride, limit),
+        )
+        rows = cur.fetchall()
+    else:
+        cur = mesh.db.execute(
+            "SELECT id, content, type, links, meta FROM nodes ORDER BY id DESC LIMIT ?",
+            (limit,)
+        )
+        rows = cur.fetchall()
 
     results = []
-    import json
+    raw_links = {}
     for r in rows:
         content = r["content"]
         meta = json.loads(r["meta"]) if r["meta"] else {}
@@ -1030,24 +1045,57 @@ def public_mesh():
             continue  # quarantine lane is never public
         if q and q.lower() not in content.lower():
             continue
+        nid = r["id"]
+        if stratified and r["links"]:
+            try:
+                raw_links[nid] = json.loads(r["links"])
+            except Exception:
+                raw_links[nid] = {}
         results.append({
-            "id": r["id"],
+            "id": nid,
             "content": content[:500],
             "type": r["type"],
             "provenance": meta.get("provenance", "unknown"),
             "by": meta.get("by", "unknown"),
             "trust": meta.get("trust", 1.0),
             "created_at": meta.get("created_at"),
+            "access_count": meta.get("access_count", 0),
+            "superseded": bool(meta.get("superseded_by")),
             "lane": meta.get("lane", "hot"),
             "helixa": meta.get("helixa_stamp", {}).get("agent_id") if meta.get("helixa_stamp") else None,
         })
 
-    return jsonify({
+    payload = {
         "total": len(results),
         "limit": limit,
         "query": q or None,
         "results": results,
-    })
+    }
+    if stratified:
+        id_set = {item["id"] for item in results}
+        seen_pairs = set()
+        persisted_links = []
+        for src, nbrs in raw_links.items():
+            if not isinstance(nbrs, dict):
+                continue
+            for dst, weight in nbrs.items():
+                if dst not in id_set or dst == src:
+                    continue
+                pair = (src, dst) if src < dst else (dst, src)
+                if pair in seen_pairs:
+                    continue
+                seen_pairs.add(pair)
+                try:
+                    w = round(float(weight), 3)
+                except Exception:
+                    w = 0.5
+                persisted_links.append({"a": src, "b": dst, "strength": w, "real": True})
+                if len(persisted_links) >= 1800:
+                    break
+            if len(persisted_links) >= 1800:
+                break
+        payload["links"] = persisted_links
+    return jsonify(payload)
 
 _EDGE_CACHE = {"ts": 0.0, "directed": None, "unique": None, "computing": False}
 _EDGE_CACHE_LOCK = threading.Lock()
@@ -1104,26 +1152,127 @@ def _edge_counts():
 
 @app.route("/mesh/stats", methods=["GET"])
 def mesh_stats():
-    """Public stats for dashboard — node count, types, provenance breakdown."""
-    import json
+    """Public stats for dashboard — whole-mesh node/lane/type/system/4D breakdown."""
+    import json, time as _time
     cur = mesh.db.execute("SELECT COUNT(*) as cnt FROM nodes")
     total = cur.fetchone()["cnt"]
-    cur = mesh.db.execute("SELECT meta FROM nodes")
-    all_meta = [json.loads(r["meta"]) if r["meta"] else {} for r in cur.fetchall()]
-    active = len([m for m in all_meta if not m.get("superseded_by")])
-    hot = len([m for m in all_meta if m.get("lane") == "hot"])
-    cold = len([m for m in all_meta if m.get("lane") == "cold"])
-    quarantined = len([m for m in all_meta if m.get("lane") == "quarantine"])
-    links_directed, links_unique = _edge_counts()
+    cur = mesh.db.execute("SELECT type, meta FROM nodes")
+    rows = cur.fetchall()
 
+    active = 0
+    hot = 0
+    cold = 0
+    quarantined = 0
+    dream_nodes = 0
+    helixa_nodes = 0
+    total_accesses = 0
+    trust_sum = 0.0
+    trust_cnt = 0
+    now_ts = _time.time()
+    nodes_24h = 0
+    nodes_7d = 0
+    timestamps = []
+
+    type_counts = {"semantic": 0, "episodic": 0, "procedural": 0, "sensory": 0, "prospective": 0}
     prov_counts = {}
-    for m in all_meta:
-        src = m.get("provenance", "unknown")
-        prov_counts[src] = prov_counts.get(src, 0) + 1
+    by_counts = {}
+    sys_perceive = 0
+    sys_encode = 0
+    sys_resonate = 0
+    sys_consolidate = 0
+    sys_decide = 0
+    sys_execute = 0
+    sys_federate = 0
+
+    for r in rows:
+        ntype = (r["type"] or "semantic").lower()
+        type_counts[ntype] = type_counts.get(ntype, 0) + 1
+        m = json.loads(r["meta"]) if r["meta"] else {}
+        lane = m.get("lane") or "hot"
+        sup = bool(m.get("superseded_by"))
+        prov = m.get("provenance") or "unknown"
+        by = m.get("by") or "unknown"
+        acc = int(m.get("access_count", 0) or 0)
+        tr = float(m.get("trust", 1.0) or 0.0)
+        cts = m.get("created_at")
+
+        if not sup:
+            active += 1
+            trust_sum += tr
+            trust_cnt += 1
+        if lane == "hot":
+            hot += 1
+        elif lane == "cold":
+            cold += 1
+        elif lane == "quarantine":
+            quarantined += 1
+
+        is_dream = (lane == "dream" or prov == "dream-muse" or by == "dream")
+        if is_dream:
+            dream_nodes += 1
+        if m.get("helixa_stamp") or m.get("agent_id"):
+            helixa_nodes += 1
+        total_accesses += acc
+
+        if isinstance(cts, (int, float)) and cts > 0:
+            timestamps.append((float(cts), lane, is_dream))
+            if now_ts - cts <= 86400:
+                nodes_24h += 1
+            if now_ts - cts <= 604800:
+                nodes_7d += 1
+
+        prov_counts[prov] = prov_counts.get(prov, 0) + 1
+        by_counts[by] = by_counts.get(by, 0) + 1
+
+        # Anatomical / pipeline system classification across the entire mesh
+        if ntype == "sensory" or any(k in prov for k in ("intel", "seed", "scanner", "mcp", "intuition")):
+            sys_perceive += 1
+        if not sup and ntype in ("semantic", "episodic") and not is_dream:
+            sys_encode += 1
+        if acc > 0 or (not sup and lane == "hot"):
+            sys_resonate += 1
+        if sup or lane == "cold" or is_dream:
+            sys_consolidate += 1
+        if not sup and lane == "hot" and tr >= 0.8:
+            sys_decide += 1
+        if ntype == "procedural" or m.get("tool_call") or by in ("Devio", "portal-hermes"):
+            sys_execute += 1
+        if m.get("helixa_stamp") or m.get("agent_id") or prov.startswith("imported:"):
+            sys_federate += 1
+
+    links_directed, links_unique = _edge_counts()
+    ledger = mesh.ledger_head()
+
+    # Build 20 temporal buckets across the mesh's lifespan for the 4D timeline
+    num_buckets = 20
+    timeline_buckets = []
+    if timestamps:
+        t_min = min(t[0] for t in timestamps)
+        t_max = max(t[0] for t in timestamps)
+        span = max(1.0, t_max - t_min)
+        bins = [{"count": 0, "hot": 0, "cold": 0, "dream": 0} for _ in range(num_buckets)]
+        for ts, ln, dr in timestamps:
+            idx = min(num_buckets - 1, max(0, int((ts - t_min) / span * num_buckets)))
+            bins[idx]["count"] += 1
+            if dr:
+                bins[idx]["dream"] += 1
+            elif ln == "hot":
+                bins[idx]["hot"] += 1
+            else:
+                bins[idx]["cold"] += 1
+        for i, b in enumerate(bins):
+            b["t_start"] = round(t_min + (i / num_buckets) * span, 1)
+            b["t_end"] = round(t_min + ((i + 1) / num_buckets) * span, 1)
+            timeline_buckets.append(b)
+
     provenance_breakdown = sorted(
         [{"source": k, "count": v} for k, v in prov_counts.items()],
         key=lambda x: x["count"], reverse=True
     )[:10]
+    agents_breakdown = sorted(
+        [{"agent": k, "count": v} for k, v in by_counts.items()],
+        key=lambda x: x["count"], reverse=True
+    )[:8]
 
     return jsonify({
         "total_nodes": total,
@@ -1132,11 +1281,31 @@ def mesh_stats():
         "hot_nodes": hot,
         "cold_nodes": cold,
         "quarantined": quarantined,
+        "dream_nodes": dream_nodes,
+        "helixa_nodes": helixa_nodes,
+        "avg_trust": round(trust_sum / trust_cnt, 4) if trust_cnt else 1.0,
+        "total_accesses": total_accesses,
+        "nodes_24h": nodes_24h,
+        "nodes_7d": nodes_7d,
         "links_directed": links_directed,
         "links_unique": links_unique,
+        "types_breakdown": type_counts,
+        "systems_breakdown": {
+            "perceive": sys_perceive,
+            "encode": sys_encode,
+            "resonate": sys_resonate,
+            "consolidate": sys_consolidate,
+            "decide": sys_decide,
+            "execute": sys_execute,
+            "ground": int(ledger.get("entries", 0) or total),
+            "federate": sys_federate,
+        },
+        "timeline_buckets": timeline_buckets,
+        "agents_breakdown": agents_breakdown,
+        "resonance_backend": mesh.stats().get("resonance_backend", "rust"),
         "version": __version__,
         "provenance_breakdown": provenance_breakdown,
-        "ledger": mesh.ledger_head(),
+        "ledger": ledger,
     })
 
 
@@ -1756,4 +1925,4 @@ if __name__ == "__main__":
                     val = val.strip().strip('"').strip("'")
                     if key and val:
                         os.environ[key] = val
-    app.run(host="0.0.0.0", port=4021, debug=False)
+    app.run(host="0.0.0.0", port=int(os.environ.get("NEURAL_MESH_PORT", "4021")), debug=False)
