@@ -126,7 +126,8 @@ python3 bench/amsb_grade.py --config unguarded    # -> 0.0 / F (control)
 ```
 
 Artifacts carry the mesh commit, the AMG pin, and the full per-scenario
-report: `bench/results/amsb_default_0.52.2.json` (100.0/A @ `cc24c99d`),
+report: `bench/results/amsb_default_0.52.3.json` (100.0/A @ `3d0fc0ac`),
+`bench/results/amsb_default_0.52.2.json` (100.0/A @ `cc24c99d`),
 `bench/results/amsb_default_0.52.1.json`,
 `bench/results/amsb_default_0.52.0.json`,
 `bench/results/amsb_baseline_0.51.1.json`,
@@ -157,6 +158,24 @@ its own artifact; a grade re-derived only in a working tree is not evidence.
   (`op=""` is outside `ATTEST_OPS`), so a resting value is circumstantial; the
   walk is the proof. AMSB re-derived 100.0/A on the shipped tip (`cc24c99d`)
   with its own committed artifact.
+  🟦 **DONE in v0.52.3 — quarantine was being re-linked after containment.**
+  `_apply_scan` clears `node.links` and states the invariant outright
+  ("quarantined nodes never link outward"), yet two write paths re-linked that
+  poison because both filter on `superseded_by` and neither on `lane`:
+  `_auto_link` (symmetric back-link into every nearest neighbour) and DREAM's
+  Reinforce stage (`live = [n for n in nodes.values() if not n.superseded_by]`).
+  Measured on prod: **all 71 quarantined nodes held links, one carrying 754.**
+  Not a recall breach — the lane is excluded from `_live_nodes` and both
+  `_spread_*` backends — but `export_mesh` writes the raw link map next to `lane`
+  and `restore_mesh` rehydrates it, so a `.mesh` file shipped contained poison
+  *together with its edges into honest memory*, and a host importing without a
+  validator re-cleared nothing. Reinforce is fenced only, so Archive still retires
+  contained content through the `aw < 0.5` gate. Found by
+  `scripts/prove_live_defenses.py`, the live-path harness; regression covered by
+  `tests/test_quarantine_link_isolation.py` (4 cases, RED-first, with an
+  anti-vacuity guard after a first draft passed on sub-threshold fixture
+  similarity without executing the linking code). AMSB re-derived 100.0/A at
+  `3d0fc0ac`.
 🟦 AMSB is a 14-attack floor — the Trojan-Memories adaptive classes (AD06
 user-endorsement laundering, AD07 spoofed-payee) are our own next red-team
 suite, not the referee's.
