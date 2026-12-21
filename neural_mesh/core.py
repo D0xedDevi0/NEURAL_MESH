@@ -593,6 +593,14 @@ class Mesh:
         for other in nodes.values():
             if other.id == node.id or other.superseded_by:
                 continue
+            # Containment fence: never deposit an edge into the quarantine lane.
+            # `_apply_scan` clears `node.links` when it quarantines (see the
+            # invariant at core.py:443), so without this filter every subsequent
+            # nearby write re-links honest memory to contained poison and the lane
+            # regains a support graph — exactly the prod state (71/71 quarantined
+            # nodes holding links, one with 754) that motivated this fence.
+            if other.lane == QUARANTINE_LANE:
+                continue
             sim = _sim(node.embedding, other.embedding)
             if sim >= self.link_threshold:
                 w = round(sim, 3)

@@ -167,11 +167,27 @@ def dream(mesh, decay: float = 0.9, reinforce_k: int = 3, min_link: float = 0.05
 
     # R — Reinforce: Hebbian co-retrieval link strengthening
     if reinforce:
+        # Containment fence. The candidate set above filters `superseded_by` only,
+        # so quarantined poison was eligible here as BOTH endpoint of a bumped edge:
+        # honest memory gained a link into containment and poison gained a support
+        # graph of edges back into honest memory. That contradicts the invariant
+        # core.py states when it clears `node.links = {}` ("quarantined nodes never
+        # link outward"), and prod showed all 71 quarantined nodes holding links —
+        # one carried 754. Retrieval still hid the lane, so this was containment
+        # erosion rather than a recall breach, but the edges survive into
+        # `meshfile.export_mesh`, which writes the raw link map next to `lane`, so
+        # a `.mesh` file ships contained poison together with its edges into honest
+        # memory. Fence Reinforce ONLY. Quarantine deliberately stays in `live`
+        # above so the Archive phase below can still retire it: a quarantined node
+        # has resonance 0.0 and trust <= 0.05, so the `aw < 0.5` gate prunes it to
+        # __pruned__. Dropping the lane from `live` wholesale would strand
+        # contained content in the store forever instead.
+        linkable = [n for n in live if n.lane != QUARANTINE_LANE]
         # replay each node as a query, find its top-k nearest; bump their link
-        for _i, n in enumerate(live, 1):
+        for _i, n in enumerate(linkable, 1):
             qe = n.embedding
             scored = sorted(
-                ((_cosine(qe, o.embedding), o) for o in live if o.id != n.id),
+                ((_cosine(qe, o.embedding), o) for o in linkable if o.id != n.id),
                 key=lambda x: -x[0],
             )[:reinforce_k]
             for sim, o in scored:
