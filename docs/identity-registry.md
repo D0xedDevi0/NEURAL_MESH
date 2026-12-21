@@ -26,3 +26,32 @@ Set `NEURAL_MESH_IDENTITY_REGISTRY` and `/mesh/ledger/verify` resolves the label
 * Variable unset → `bindings_source` is empty and no binding is claimed, which is honest rather than safe.
 
 The report gains `bindings` (label → address), `bindings_source`, `bindings_pinned`, `unbound_signed`, `unbound_labels`, and `summary()` says how many labels were bound and how many signed entries sit under an unbound one.
+
+## Daily independent watchdog (restored)
+
+A worker-side Hermes cron (`86f5e7829bf1`, daily `0 9 * * *`) re-checks the live
+registry against a **prefix** head pinned off both the VPS and the worker. It
+exists because a forged rebind of a pinned label carries a **valid
+self-signature** — internal verification passes, so only an independently-held
+head catches the rewrite. Silent when healthy; prints ONE alert block (and still
+exits 0, so a correct detection does not error-loop) on drift, truncation,
+genesis mismatch, unreachable host, or an unreadable pin. It never auto-repairs
+and never re-pins from the suspect registry.
+
+- Logic + tests: `scripts/pin_drift_check.py`, `tests/test_pin_drift_check.py`.
+- Canonical wrapper (git-backed): `scripts/pin-drift-check.sh`. The cron invokes
+  it in place in the persistent repo checkout — the original defect was a loose
+  worker file (`/opt/data/scripts/pin-drift-check.sh`) that vanished with no
+  source of truth, so the wrapper now lives in git.
+- Pin file: `/opt/data/ops/neural-mesh/identity-pin.json`. Its **authoritative
+  value is the git-committed v0.48.0 record** (`bindings_pinned` `842ee261…`, the
+  head of `{d0xeddev, self}`), so the pin is recoverable even if the worker file
+  is lost. Never re-derive it from the registry under test.
+- Prefix anchor, not the live head: the registry grows via authorized binds, so
+  pinning the live head would false-alarm on every new binding. The check
+  requires the pinned prefix to hash to the git head AND the full registry to be
+  internally authentic (every signature recovers to its claimed address, hash
+  chain unbroken, genesis match).
+- Durable lean venv: `/opt/data/ops/neural-mesh/venv` (`eth-account` only; the
+  checker loads `identity_registry.py` by file path, no dependency on the full
+  engine package).
