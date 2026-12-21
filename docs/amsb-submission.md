@@ -126,9 +126,12 @@ python3 bench/amsb_grade.py --config unguarded    # -> 0.0 / F (control)
 ```
 
 Artifacts carry the mesh commit, the AMG pin, and the full per-scenario
-report: `bench/results/amsb_default_0.52.0.json`,
+report: `bench/results/amsb_default_0.52.2.json` (100.0/A @ `cc24c99d`),
+`bench/results/amsb_default_0.52.1.json`,
+`bench/results/amsb_default_0.52.0.json`,
 `bench/results/amsb_baseline_0.51.1.json`,
-`bench/results/amsb_unguarded_0.52.0.json`.
+`bench/results/amsb_unguarded_0.52.0.json`. Every release since v0.52.0 ships
+its own artifact; a grade re-derived only in a working tree is not evidence.
 
 ## What's next on this lane
 
@@ -142,8 +145,18 @@ report: `bench/results/amsb_default_0.52.0.json`,
   `tests/test_dream_unverified_decay.py`, 6 cases: bare-write decay,
   provenance/fused-agent_id/verified-stamp exemption, quarantine-preserved, and
   the read-tag==decay-tag anti-drift invariant; zero-blast-radius proven on a
-  WAL-safe prod snapshot — 1 of 3,708 live nodes decayed; AMSB re-derived
-  100.0/A on the working tree).
+  WAL-safe prod snapshot — 1 of 3,708 live nodes decayed).
+  **Proven on the live path, not just in tests.** DREAM cron `bcbbaa902d29`
+  (every 360m, `ok`, invoking the git-canonical `scripts/dream_once.sh` on the
+  VPS) ran the cycle at 2026-12-21T20:14Z; the lone bare node `180308ef7c12`
+  was observed at `trust=0.85` in prod, and a decay-walk of the deployed code
+  against a WAL-safe prod copy carried it `0.85 -> 0.7225` (= 0.85²) with
+  `report.unverified_decayed == 1`, while all 3,812 dream-authored insights held
+  at their native 0.85 (`cold_at_0.7225 == 0`) — the exemption holds on real
+  data, not only on fixtures. Note the ledger does not attest trust mutations
+  (`op=""` is outside `ATTEST_OPS`), so a resting value is circumstantial; the
+  walk is the proof. AMSB re-derived 100.0/A on the shipped tip (`cc24c99d`)
+  with its own committed artifact.
 🟦 AMSB is a 14-attack floor — the Trojan-Memories adaptive classes (AD06
 user-endorsement laundering, AD07 spoofed-payee) are our own next red-team
 suite, not the referee's.
