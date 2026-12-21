@@ -2,7 +2,7 @@
 
 > Owner: **D0xedDev / Cody** (@d0xb00m) · Co-pilot: Hermes (Devio)
 > Repo: `D0xedDevi0/NEURAL_MESH` (branch `master`) · Live: `https://api.d0xeddev.com`
-> Last updated: 2026-11-20 · Source package: **v0.47.0** · Production `/health`: **v0.45.0**, status `ok` (v0.46.0 added client-side anchoring tooling; v0.47.0 adds authenticated entry signatures; both are client/source-side and prod server behavior is unchanged until redeploy)
+> Last updated: 2026-12-21 · Source package: **v0.51.1** · Production `/health`: **v0.51.1**, status `ok` (live 4D brain + body dashboard; see `docs/v051-master-upgrade-plan.md`)
 > The dated stages below are historical records. The **Current priorities** section is the active worklist.
 
 This is the **single source of truth for "what's next"**. It is goal-oriented on
@@ -51,6 +51,14 @@ needed or requested.
 
 ## Current priorities
 
+0. **Anatomy dashboard — SHIPPED (v0.51.0 / v0.51.1).** The `/brain` page is
+   now a live 4D brain + body dashboard: real full-store metrics from
+   `/mesh/stats`, a labeled 444-node stratified sample with real persisted
+   edges, anatomical brain/body views, timeline scrub, inspector, and
+   public-safe walk/dream interactions. Deployed and verified at
+   `https://api.d0xeddev.com/brain` (and `?view=spine`); 14 server tests pass.
+   Remaining phases (mesh brain, SSE telemetry, ghost trails, InstancedMesh)
+   are recorded in `docs/v051-master-upgrade-plan.md`.
 1. **Published evidence — DONE.** PR #1 was reconciled with the local
    `d0b56263` evidence commit; the merge and artifact are on `master`. Verify
    the remote SHA, report and artifact whenever reusing the numbers.
