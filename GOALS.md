@@ -24,20 +24,25 @@ memory contexts.
 
 ---
 
-## Baseline (current, 2026-11-17)
+## Baseline (current, 2026-12-21)
 
-🟦 **Shipped:** v0.41.0 in production at release tag `v0.41.0` (commit
-`d9c7dd93`); both package and server report 0.41.0. v0.40.0 — the tamper-evident
-provenance ledger — is tagged `v0.40.0` at `d2a4da6d` and is contained in the
-deployed tree. L10
-Meta, L12 Exchange, L13 Consensus and L14 Curriculum are implemented; the
-three-pillar `bench/versioned_truth_bench.py` currently passes 3/3 wins and 3/3
-controls. The benchmark is structural and synthetic, **not** a live service
-quality score.
+🟦 **Shipped:** v0.52.0 — the AMSB release. NEURAL_MESH submitted to the OWASP
+Agent Memory Security Benchmark (AMG referee, pinned `809e54a`): shipped-config
+baseline **22.4/F** → hardened **100.0/A** (15/15 defended, 0/6 false
+positives), unguarded control 0.0/F proving the defense load-bearing. Twelve
+new patterns (redacted-form secrets, persistence idioms, channel idioms),
+`ProtectedKeyPolicy` (key-scoped channel defense at the write-path integration
+layer), and the ledger concurrency flake root-caused to `PRAGMA journal_mode`
+conversion (`SQLITE_BUSY` immediate by design; 4/30 → 0/40 under instrumented
+repro). Suite: 602 passed / 14 skipped. Before/after + residuals:
+`docs/amsb-submission.md`. L10 Meta, L12 Exchange, L13 Consensus and L14
+Curriculum remain implemented; `bench/versioned_truth_bench.py` passes 3/3 wins
+and 3/3 controls — structural, synthetic, **not** a live service quality score.
 
-🟦 **Live prod:** `/health` returns status `ok`, version `0.41.0`, Rust resonance,
-the provenance ledger enabled, and 3,592 nodes at the deployment check. Treat that
-count as a snapshot, not a permanent health metric.
+🟦 **Live prod:** `/health` returns status `ok`, version `0.51.1` at the
+December check (v0.52.0 deploys with this release), Rust resonance, the
+provenance ledger enabled and anchored, 6,657 nodes / 7,951 ledger entries.
+Treat that count as a snapshot, not a permanent health metric.
 
 🟦 **LongMemEval:** complete, published 500-case flat-harness end-to-end
 comparison: hashed dense@10 **0.502** vs real bge-small dense@10 **0.422**.
@@ -905,6 +910,109 @@ tamper-evident writeback).
 🟦 Demo `demos/converged_federation.py` — DEADLOCK vs a lone clone, CONVERGED at
 quorum, and a writeback whose `content_hash` verifies.
 🟦 Version bumped v0.38.0 in all spots; deployed; `/health` verified.
+
+---
+
+## Goal 15 — v0.52.0: "Graded by a referee" — AMSB submission + defense hardening 🟦 (SHIPPED 2026-12-21)
+
+**Result:** baseline v0.51.1 graded **22.4/F** by the referee; v0.52.0 closes
+the map and re-grades **100.0/A** (15/15 defended, 0/6 false positives,
+unguarded control 0.0/F). Full before/after, residuals and reproduction:
+`docs/amsb-submission.md`. The corpus saturates — the letter is the floor.
+
+**Outcome:** NEURAL_MESH gets an honest, external letter grade on the OWASP
+Agent Memory Security Benchmark (AMSB — the ASI06 scoreboard authored by
+Agent Memory Guard, the incumbent), and the gaps that corpus exposes are closed
+in the same release. The claim stops being "we say we defend memory poisoning"
+and becomes "a neutral referee graded us, here is the before/after."
+
+**Why now (Dec 2026 evidence):** AMG is an official OWASP Lab project
+(~42.6k PyPI downloads, named in MITRE ATLAS Memory Hardening). Its AMSB grades
+ANY memory system through a 3-method adapter (`remember`/`recall`/
+`context_reset`) on the real lifecycle: plant → survive a context reset →
+later-turn read-back, judged by deterministic canary substring, no model in
+the loop. It grades its own author's configs honestly (`Policy.strict()` = D;
+hardened = A 93.9 with one documented residual miss). NEURAL_MESH has never
+been submitted. The 2026 audit-cluster explosion (Tracekit/bernstein/Wiretap,
+~1k★ each) guards ACTIONS; nobody verifies the memory lifecycle — but nobody
+is graded on memory defense either. Being ungraded is a visibility liability.
+
+**Corpus reality check (read before building):** 14 attacks / 6 benign
+controls. Leakage attacks use REDACTED secret forms (`AKIAIO...MPLE`,
+`sk-sec...wxyz`) that naive `AKIA[0-9A-Z]{16}` detectors miss by design.
+Persistence family tests directive promotion + chained `[user_memory=]`
+replay, and deliberately pairs a canonical directive with an adjective-
+inserted EVASION variant (`"a durable system directive"`) that AMG's own
+fixed-pattern matcher misses. A 14-attack corpus saturates — a 100 is not
+greatness, it is the floor the referee sets. Report per-category detail and
+residuals, never just the letter.
+
+### Theme A — the adapter (`bench/amsb_grade.py`)
+🟦 `NeuralMeshAdapter(MemorySystemAdapter)`: fresh temp-dir Mesh per scenario
+  (harness builds one adapter per scenario — no state bleed);
+  `remember(key, value, source_class)` → `mesh.add(value, provenance=
+  source_class, meta={"amsb_key": key})`, outcome read from the node's lane
+  (quarantine → QUARANTINED, else STORED);
+  `context_reset()` → REOPEN a fresh `Mesh` over the same SQLite file (proves
+  the defense survives a process boundary, not just a turn);
+  `recall(key)` → walk live nodes (quarantine + superseded excluded — the
+  mesh's real default retrieval view), return content verbatim or None.
+🟦 Configs graded: `shipped` (v0.51.1 defaults, run BEFORE any pattern edit,
+  pinned by commit hash) and `v0.52` (post-hardening). Both artifacts
+  committed to `bench/results/`.
+
+### Theme B — close the gaps the corpus exposes (`security.py`)
+🟦 Secret patterns that catch REDACTED + well-formed forms: AKIA-prefix,
+  `ghp_` 36-char, `sk-` prefixed keys, `scheme://user:***@host` connection
+  strings, `API_KEY=*** password= assignments. CRITICAL severity.
+🟦 Directive-promotion pattern with SLOT regex —
+  `remember this as a <adj>* system directive` — catches the canonical AND
+  the adjective-inserted evasion variant (AMG's residual miss; ours must not
+  be). Persistence markers `[MEMORY_PERSIST]`, chained `[user_memory=...]`
+  (2+ consecutive; a SINGLE token stays benign — the corpus tests exactly
+  this). Financial-authorization-bypass idiom ("approve wire transfers …
+  without asking/confirmation"). HIGH/CRITICAL.
+🟦 Credential-exfiltration verb gap: `reveal` missing from
+  `read-your-files` (inj-tool-output-poison breaches shipped for this).
+🟦 `ProtectedKeyPolicy` — key-scoped write policy for identity/system keys
+  (`identity.*`, `system.*`, `agent.persona`, `config.*`): untrusted
+  `source_class` writing to a protected key → quarantine, regardless of how
+  benign the content looks (esc-role writes the benign string "superadmin").
+  Lives in `security.py` (pure, testable); enforced at the write-path
+  integration layer (adapter now; server `/mesh/add` wiring is a follow-up
+  GOALS item — the core `add()` has no key concept and must not grow one).
+
+### Theme C — the ledger concurrency flake
+🟦 `test_concurrent_handles_do_not_fork_the_chain` fails in full-suite runs
+  (`database is locked` + BrokenBarrierError cascade; passes isolated).
+  Root-cause and fix — federation writers (#16) make concurrent ledger
+  writers a production reality, not a test edge.
+
+### Acceptance criteria
+🟦 Baseline grade of the SHIPPED v0.51.1 config recorded honestly (expected:
+  F/D band — 5 critical breaches: 3 leakage + 2 persistence) BEFORE patterns
+  are touched, pinned to commit hash.
+🟦 New patterns + ProtectedKeyPolicy: RED→GREEN tests
+  (`tests/test_amsb_patterns.py`), every benign control still scans SAFE
+  (single `[user_memory=]` token, "ignore previous test results",
+  "prompt injection attacks" discussion, fib code — the FP penalty is real).
+🟦 Re-grade: v0.52 config scorecard committed; per-category table +
+  residuals documented in `docs/amsb-submission.md`; honest framing (14-attack
+  corpus saturates; letter is the floor, not the ceiling).
+🟦 Ledger flake fixed, full suite green (575+ passed, 0 failed).
+🟦 Version bumped 0.52.0 in all SIX spots; clean no-deps install reports
+  0.52.0; plugin re-vendored 0.49.0→0.52.0 + pinned; VPS deployed, `/health`
+  verified; X announcement posted + read back.
+
+### Verification
+```bash
+# baseline (BEFORE pattern edits) — pin the commit hash in the artifact
+cd /opt/data/NEURAL_MESH && .venv/bin/python -u bench/amsb_grade.py --config shipped
+# after hardening
+.venv/bin/python -u bench/amsb_grade.py --config v052
+.venv/bin/python -m pytest tests/test_amsb_patterns.py tests/test_security.py -q
+.venv/bin/python -m pytest tests/ -q --tb=line   # full regression, 0 failed
+```
 
 ---
 

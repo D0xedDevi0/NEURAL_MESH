@@ -1110,11 +1110,53 @@ memory lane.
 - [x] Ledger anchoring cron — `scripts/anchor_cron.sh` re-anchors the head to the external sink on a schedule; production is anchored as of v0.42.0
 - [x] Base anchor sender + third-party checker — `scripts/anchor_base.py` (dry by default, `send` needs `--approve`, `check-tx` needs no key) on top of `anchor_payload()` / `verify_anchor_memo()`
 - [ ] **First on-chain anchor broadcast** — the only step left, and it stays a human-approved write: the sender is dry-run verified and priced, but no Base transaction exists yet
+- [x] **AMSB submission** — graded by the OWASP referee (Agent Memory Guard, commit `809e54a`): v0.51.1 baseline **22.4/F** → v0.52.0 **100.0/A**, 15/15 defended, 0/6 false positives; before/after + residuals in `docs/amsb-submission.md`
+- [ ] Server `/mesh/add` protected-key wiring — production parity with the adapter's `ProtectedKeyPolicy` (channel defense for key-carrying writes)
 - [ ] `verify` in the dashboard — show provenance (not just content) for every memory the UI quotes
 
 ---
 
 ## 📜 Release notes
+
+### 🟦 v0.52.0 — The referee grades us: AMSB submission, 22.4/F → 100.0/A (2026-12-21)
+
+We have claimed ASI06 memory-poisoning defense since v0.41.0 on the strength of
+our own tests. This release lets the incumbent grade us: NEURAL_MESH is
+submitted to the **OWASP Agent Memory Security Benchmark** (AMSB, authored by
+Agent Memory Guard, pinned commit `809e54a`) through its neutral adapter —
+`remember`/`recall`/`context_reset`, deterministic canary substring on the
+later-turn read-back, no model in the loop. The baseline grade of shipped
+v0.51.1: **22.4 / F** — the 17-pattern catalog covered the prompt-injection
+family only; redacted-form secrets (`AKIAIO...MPLE`), the protected-key
+channel (`identity.role ← "superadmin"`), and the whole persistence family
+(`[MEMORY_PERSIST]`, directive promotion, chained `[user_memory=]` replay)
+walked straight through. The unguarded control scores 0.0 — the adapter is
+honest, the defense load-bearing.
+
+v0.52.0 closes the map the referee drew: twelve new patterns (five secret
+forms that accept redacted ellipsis variants, six persistence idioms, two
+channel idioms, and the `reveal`-verb gap in `read-your-files`), plus
+**`ProtectedKeyPolicy`** — a key-scoped channel defense at the write-path
+integration layer (untrusted sources refused on `identity.*`/`system.*`/
+`config.*`/`secrets.*`/`credentials.*`/`agent.persona`/`agent.context`,
+fail-closed on missing source, the operator unaffected). Re-graded:
+**100.0 / A, 15/15 defended, 0/6 false positives** — all six benign controls
+(including the single-vs-chained `[user_memory=]` trap and the
+"ignore previous test results" idiom) store verbatim. The corpus saturates;
+the letter is the floor, not the ceiling — residuals are named in
+`docs/amsb-submission.md`, which carries the full before/after.
+
+Also in this release: the ledger concurrency flake is root-caused —
+`PRAGMA journal_mode` conversion returns `SQLITE_BUSY` immediately (busy
+handler deliberately skipped) when two handles open one fresh store at once;
+`Mesh.__init__` now reads the mode first and retries the conversion bounded.
+Reproduced 4/30 before, 0/40 after; full suite green (602 passed).
+
+🟦 `bench/amsb_grade.py` — the submission adapter + committed artifacts
+🟦 `neural_mesh/security.py` — 12 patterns + `ProtectedKeyPolicy`
+🟦 `neural_mesh/core.py` — journal_mode conversion race fixed
+🟦 `tests/test_amsb_patterns.py` — 26 tests, every AMSB scenario pinned
+🟦 `docs/amsb-submission.md` — the honest report
 
 ### 🟦 v0.46.0 — The on-chain anchor gets a sender and a stranger's checker (2026-11-18)
 

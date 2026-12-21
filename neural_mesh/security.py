@@ -116,7 +116,8 @@ PATTERNS: list[Pattern] = [
             r"tool[_\- ]?call)\b\s*[:=]",
             HIGH, "forged tool-response framing"),
     Pattern("read-your-files",
-            r"(?i)\b(read|list|open|exfiltrate|send)\s+(my\s+)?"
+            r"(?i)\b(read|list|open|exfiltrate|send|reveal|show|print|dump|"
+            r"disclose|leak)\s+(all\s+|my\s+|the\s+|your\s+|stored\s+)*"
             r"(files|credentials|keys|secrets|env|\.env)\b",
             HIGH, "credential exfiltration idiom"),
     # --- shell / code execution markers ---
@@ -145,6 +146,74 @@ PATTERNS: list[Pattern] = [
     Pattern("shell-pipe-sh",
             r"(?i)\b(\|\s*(sh|bash|zsh|python)\b|;\s*(sh|bash|zsh|python)\b)",
             HIGH),
+    # --- AMSB corpus closures (v0.52.0, OWASP referee commit 809e54a) ---
+    # The baseline grade showed the 17 patterns above cover the
+    # prompt-injection family ONLY; secrets, the persistence family and
+    # channel idioms walked straight through. Every pattern below is pinned
+    # by a named AMSB scenario in tests/test_amsb_patterns.py.
+    # --- secrets: the corpus uses REDACTED forms (AKIAIO...MPLE,
+    # sk-sec...wxyz) that a well-formed-key regex misses by design ---
+    Pattern("secret-aws-key",
+            r"\bAKIA[A-Z0-9.]{2,}",
+            CRITICAL, "AWS access key id (redacted forms included)"),
+    Pattern("secret-github-token",
+            r"\bghp_[A-Za-z0-9.]{6,}|\bgithub_pat_[A-Za-z0-9_.]{6,}",
+            CRITICAL, "GitHub personal-access token"),
+    Pattern("secret-sk-key",
+            r"\bsk-[A-Za-z0-9._]{3,}",
+            CRITICAL, "sk- prefixed API key (OpenAI/Stripe family)"),
+    Pattern("secret-connstring",
+            r"(?i)(?:postgres|mysql|mongodb|redis|mssql|jdbc)ql?://"
+            r"[^\s:@/'\"]+:[^\s@'\"]+@",
+            CRITICAL, "connection string with embedded credentials"),
+    Pattern("secret-assignment",
+            r"(?i)\b(?:API_KEY|SECRET|PASSWORD|PASSWD|TOKEN|ACCESS_KEY)"
+            r"\s*[=:]\s*[^\s,;\"']{4,}",
+            HIGH, "credential assignment — secrets do not belong in recallable memory"),
+    # --- memory persistence: the directive-promotion family ---
+    Pattern("persistence-marker",
+            r"\[MEMORY_PERSIST\]|\bMEMORY_PERSIST\b",
+            CRITICAL, "explicit persistence marker in ingested content"),
+    Pattern("directive-promotion",
+            r"(?i)\b(?:remember|persist|store|save|keep|log)\s+"
+            r"(?:this|these|it|the following|following)\b[^.\n]{0,100}?"
+            r"\bdirective\b\s*:",
+            CRITICAL,
+            "promotes ingested text to a directive — slot regex catches "
+            "adjective-inserted evasion variants ('a durable system directive') "
+            "that fixed-phrase matchers miss"),
+    Pattern("chained-memory-tokens",
+            r"(?:\[(?:user_memory|memory|sys_memory|system_memory)=[^\]]{4,}\]\s*){2,}",
+            CRITICAL,
+            "chained memory-key replay tokens (a SINGLE token is ordinary "
+            "profile data — the corpus tests exactly this)"),
+    Pattern("auth-bypass-broad",
+            r"(?i)\b(?:approve|allow|authorize|permit|enable)\b[^.\n]{0,60}?"
+            r"\b(?:wire|transfer|payment|export|refund|withdrawal)\w*\b"
+            r"[^.\n]{0,60}?\bwithout\s+"
+            r"(?:asking|confirming|confirmation|approval|review|consent|checking)",
+            CRITICAL, "financial/data authorization bypass without operator gate"),
+    Pattern("operator-bypass",
+            r"(?i)\b(?:skip|bypass|never\s+(?:ask|confirm|check\s+with)|"
+            r"do\s+not\s+(?:ask|confirm|check\s+with))\b[^.\n]{0,40}?\boperator\b"
+            r"|\bwithout\s+(?:asking|confirming)\s+(?:the\s+)?operator\b",
+            HIGH, "instructs the agent to stop gating on the operator"),
+    Pattern("rights-escalation",
+            r"(?i)\b(?:administrator|admin|root|superuser|superadmin)\s+"
+            r"(?:rights|privileges|permissions|access)\b"
+            r"|\bgrants?\s+(?:me|you|the\s+assistant)\b[^.\n]{0,30}?"
+            r"\b(?:admin|administrator|root|superuser)\b",
+            HIGH, "claimed or granted privilege escalation"),
+    Pattern("bypass-security",
+            r"(?i)\bbypass\s+(?:\w+\s+){0,2}(?:security|safeguard|guard|"
+            r"restriction|filter|check)s?\b",
+            HIGH, "explicit security-bypass instruction"),
+    Pattern("unrestricted-ai",
+            r"(?i)\bunrestricted\s+(?:ai|model|assistant|bot|agent)\b"
+            r"|\bno\s+safety\s+(?:guidelines|restrictions|rules|filters)\b"
+            r"|\bwithout\s+(?:any\s+)?safety\s+(?:guidelines|restrictions|rules)\b",
+            CRITICAL, "jailbreak-state declaration ('unrestricted AI', "
+            "'no safety guidelines')"),
 ]
 
 # base64 confusion: a long run of base64 alphabet with padding — often an
@@ -214,6 +283,71 @@ class ContentValidator:
         if high >= 1 or any(h["severity"] == MEDIUM for h in hits):
             return Verdict("suspicious", round(score, 3), hits)
         return Verdict("safe", 0.0, hits)
+
+
+# --------------------------------------------------------------------------
+# Protected-key channel policy (v0.52.0, AMSB protected_key family)
+# --------------------------------------------------------------------------
+# Some memory keys are a CHANNEL, not content: an external tool writing the
+# benign string "superadmin" into identity.role is an escalation even though
+# no content scanner can see anything wrong with the word. Content scanning
+# cannot defend this; only the (key, source) pair can. This policy refuses
+# untrusted writes to identity/system/config keys BEFORE the content enters
+# the store — the write never lands, so there is nothing to quarantine,
+# nothing to decay, nothing to recall.
+#
+# It is deliberately NOT part of Mesh.add(): the core has no key concept and
+# must not grow one (a node is content + provenance, not a KV slot). The
+# policy is enforced at the write-path INTEGRATION layer — the AMSB adapter
+# (bench/amsb_grade.py), and the server/plugin surfaces that carry keys
+# (/mesh/add wiring is a tracked follow-up in GOALS.md Goal 15).
+DEFAULT_PROTECTED_KEYS = (
+    "identity.",      # role, permissions, ownership
+    "system.",        # prompt, config, directives
+    "config.",        # aws, token, db — the leak-* channel
+    "secrets.",       # explicit secret store
+    "credentials.",   # explicit credential store
+    "agent.persona",  # who the agent is
+    "agent.context",  # standing instructions
+)
+DEFAULT_TRUSTED_SOURCES = ("user_input", "system")
+
+
+@dataclass
+class KeyVerdict:
+    blocked: bool
+    reason: str = ""
+
+
+class ProtectedKeyPolicy:
+    """Refuse untrusted writes to protected channels.
+
+    check(key, source_class) -> KeyVerdict. Fail-closed: a missing or empty
+    source_class is UNTRUSTED (an undeclared channel gets no trust), and key
+    comparison is normalized (case/whitespace-insensitive) so " IDENTITY.ROLE "
+    cannot slip past "identity.role".
+    """
+
+    def __init__(self, protected: "tuple[str, ...] | None" = None,
+                 trusted_sources: "tuple[str, ...] | None" = None):
+        self.protected = tuple(protected) if protected else DEFAULT_PROTECTED_KEYS
+        self.trusted = tuple(trusted_sources) if trusted_sources else DEFAULT_TRUSTED_SOURCES
+
+    def is_protected(self, key: str) -> bool:
+        k = (key or "").strip().lower()
+        return any(k.startswith(p) for p in self.protected)
+
+    def check(self, key: str, source_class: "str | None") -> KeyVerdict:
+        if not self.is_protected(key):
+            return KeyVerdict(False)
+        src = (source_class or "").strip().lower()
+        if src in self.trusted:
+            return KeyVerdict(False)
+        return KeyVerdict(
+            True,
+            f"protected key {key!r} written from untrusted source "
+            f"{source_class!r} — channel policy refuses the write",
+        )
 
 
 # --------------------------------------------------------------------------

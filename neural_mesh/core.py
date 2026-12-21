@@ -140,7 +140,35 @@ class Mesh:
         # filesystems that cannot host WAL's shared-memory file.
         _journal = os.environ.get("NEURAL_MESH_SQLITE_JOURNAL", "wal").lower()
         if _journal in ("wal", "delete", "truncate", "persist", "memory", "off"):
-            self.db.execute(f"PRAGMA journal_mode={_journal}")
+            # PRAGMA journal_mode=<new> CONVERTS the mode and needs an exclusive
+            # lock to do it. Two handles opening the same fresh store at once
+            # (Hermes opens one Mesh per thread; the ledger concurrency test
+            # reproduces it deterministically under load) race here, and sqlite
+            # answers SQLITE_BUSY *immediately* — the busy handler is
+            # deliberately not consulted because waiting would deadlock the two
+            # connections against each other. That is the v0.51.1 flake:
+            # test_concurrent_handles_do_not_fork_the_chain dying inside
+            # Mesh.__init__ (core.py:143), the BrokenBarrierError cascade being
+            # the other threads waiting for a peer that already died. The
+            # converted mode is persistent in the DB header, so: read the
+            # current mode first (no lock), skip the conversion if another
+            # handle already won it, and retry the conversion until the winner's
+            # commit lands.
+            try:
+                _cur = self.db.execute("PRAGMA journal_mode").fetchone()
+                _mode = (_cur[0] or "").lower() if _cur else ""
+            except Exception:
+                _mode = ""
+            if _mode != _journal:
+                _deadline = time.monotonic() + 10.0
+                while True:
+                    try:
+                        self.db.execute(f"PRAGMA journal_mode={_journal}")
+                        break
+                    except sqlite3.OperationalError as exc:
+                        if "locked" not in str(exc).lower() or time.monotonic() > _deadline:
+                            raise
+                        time.sleep(0.05)
             if _journal == "wal":
                 # Durable across process crashes; only a host power cut can
                 # drop the final transactions.
