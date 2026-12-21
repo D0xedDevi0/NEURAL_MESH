@@ -49,7 +49,7 @@ if [ -n "$TOKEN" ]; then AUTH=(-H "Authorization: Bearer ${TOKEN}"); fi
 
 STAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
 
-RESP=$(curl -s --max-time 20 -X POST "${AUTH[@]}" \
+RESP=$(curl -s --max-time 300 -X POST "${AUTH[@]}" \
         -H 'Content-Type: application/json' \
         -d "{\"target\":\"${TARGET}\"}" \
         "${BASE_URL}/mesh/ledger/anchor" 2>/dev/null || echo "")
@@ -91,7 +91,7 @@ if [ -z "$SINK" ]; then
   exit 1
 fi
 
-VERIFY=$(curl -s --max-time 20 "${BASE_URL}/mesh/ledger/verify" 2>/dev/null || echo "")
+VERIFY=$(curl -s --max-time 60 "${AUTH[@]}" "${BASE_URL}/mesh/ledger/verify" 2>/dev/null || echo "")
 VKIND=$(printf '%s' "$VERIFY" | python3 -c '
 import json, sys
 try:

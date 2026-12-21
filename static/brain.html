@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NEURAL_MESH — Brain & Spine · v0.51.0</title>
+<title>NEURAL_MESH — Brain & Spine · v0.51.1</title>
 <meta name="description" content="NEURAL_MESH live 4D anatomy — a digital human brain and body rendered from the real memory mesh in real time.">
 <link rel="canonical" href="https://api.d0xeddev.com/brain">
 <meta name="theme-color" content="#01060f">
@@ -178,7 +178,7 @@ canvas{display:block;position:fixed;top:0;left:0;z-index:1;touch-action:none}
         <h1>NEURAL_MESH</h1>
         <div class="brand-sub"><span class="live-dot"></span><span id="status-text">initializing</span></div>
       </div>
-      <span class="ver mono" id="version">v0.51.0</span>
+      <span class="ver mono" id="version">v0.51.1</span>
       <a class="repo mono" href="https://github.com/D0xedDevi0/NEURAL_MESH" target="_blank" rel="noopener">source ↗</a>
     </div>
 
@@ -1226,7 +1226,7 @@ function updateLabelPositions() {
 
 function renderStats() {
   const s = state.stats || {};
-  $('version').textContent = 'v' + (s.version || '0.51.0');
+  $('version').textContent = 'v' + (s.version || '0.51.1');
   $('m-nodes').textContent = fmt(s.total_nodes);
   $('m-nodes-sub').textContent = fmt(s.active_nodes) + ' active · ' + fmt(s.consolidated) + ' old';
   $('m-hot').textContent = fmt(s.hot_nodes);
@@ -1651,7 +1651,6 @@ function init() {
   updateLabelDom();
   fetchData();
   refreshTimer = setInterval(() => { if (state.live && !state.playing) fetchData(); }, 30000);
-  window.__mesh = { scene, camera, brainGroup, bodyGroup, state, controls, get nodeMesh(){ return nodeMesh; } };
   animate(performance.now());
 }
 init();
