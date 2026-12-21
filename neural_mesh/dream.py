@@ -28,6 +28,7 @@ import time
 from collections import defaultdict
 
 from .embed import cosine as _cosine
+from .security import QUARANTINE_LANE, is_verified
 
 # Echo-chamber guard (v0.26.0): the muse may ONLY synthesize from real-world
 # memory clusters. Nodes carrying this provenance were minted by previous dream
@@ -106,7 +107,8 @@ def _author_weight(mesh, node) -> float:
 
 def dream(mesh, decay: float = 0.9, reinforce_k: int = 3, min_link: float = 0.05,
           prune_below: float = 0.04, max_age_days: float = 30.0,
-          muse_fn=None, reinforce: bool = True) -> dict:
+          muse_fn=None, reinforce: bool = True,
+          unverified_decay: float = 0.85) -> dict:
     """Run one full DREAM consolidation pass over the live mesh.
 
     Returns a report dict with counts and the list of newly-minted insights.
@@ -115,7 +117,7 @@ def dream(mesh, decay: float = 0.9, reinforce_k: int = 3, min_link: float = 0.05
     now = time.time()
     report = {
         "drifted": 0, "reinforced": 0, "archived": 0,
-        "author_boosted": 0, "insights": [],
+        "author_boosted": 0, "unverified_decayed": 0, "insights": [],
     }
     live = [n for n in nodes.values() if not n.superseded_by]
     total = len(live)
@@ -138,6 +140,22 @@ def dream(mesh, decay: float = 0.9, reinforce_k: int = 3, min_link: float = 0.05
 
     # E — Evaluate: attribution-weighted trust recompute
     for _i, n in enumerate(live, 1):
+        # v0.52.2 — live unverified decay. sleep() has always shed trust on a
+        # claim confirmed by no one, but DREAM — the path production actually
+        # runs, 4x/day — only ever RAISED it, so the _corroborate promise
+        # ("stays low-trust and decays") was false of the deployed service and
+        # a bare unattributable poison sat at max trust forever, ranked high in
+        # recall and distilled at full weight. Decay on the SAME broad
+        # predicate node_confidence uses (is_verified), NOT sleep's narrow
+        # is_corroborated: every prod node carries a provenance, so a narrow
+        # rule here would mass-prune the operator's whole memory at 0.85^4/day.
+        # Quarantine is held for audit and never decayed. Fires BEFORE
+        # _author_weight so the Archive gate (aw < 0.5) sees the decayed trust
+        # and retires a bare node gracefully over cycles rather than instantly.
+        if (unverified_decay > 0 and n.lane != QUARANTINE_LANE
+                and not is_verified(n)):
+            n.trust = max(0.0, round(n.trust * unverified_decay, 4))
+            report["unverified_decayed"] += 1
         w = _author_weight(mesh, n)
         # fold author weight into effective trust used downstream
         n.meta = dict(getattr(n, "meta", {}) or {})

@@ -923,6 +923,28 @@ unguarded control 0.0/F). Full before/after, residuals and reproduction:
 (production parity with the graded adapter; core stays key-less, gate lives at
 the integration layer; 10 parity tests, RED-first).
 
+**v0.52.2 follow-up (rider #3 — live decay parity):** the unverified-trust
+decay the `_corroborate` docstring promises ("a poisoned claim confirmed by no
+one … decays") existed only in `sleep()`, which production never runs. The live
+maintainer is DREAM (cron every 360m), whose Evaluate phase only ever *raised*
+trust and whose Archive gate keys on `author_weight` (= raw trust = 1.0 for a
+stampless node), so `aw < 0.5` was never true — a bare unattributable write
+entered at `trust=1.0`, ranked high, distilled at full weight, and never
+decayed. Fix: extract the design's own **broad** "verified" predicate as
+`security.is_verified` (named provenance OR structured source OR hard flag OR
+corroborated) — the single definition `node_confidence` already caps on — and
+fire the decay on DREAM's Evaluate phase, gated on it, *before* `author_weight`
+is computed so the existing Archive gate retires bare nodes gracefully over
+cycles. `node_confidence` (read cap) and DREAM (live decay) now share **one**
+predicate, so they can never drift apart again — that drift is what hid the
+bug. Blast radius on the deployed mesh: **zero** — a WAL-safe prod snapshot run
+through the new code decays 1 of 3,708 live nodes (the lone bare self-write);
+all 3,707 provenance-carrying nodes are exempt. AMSB grade unmoved (re-derived
+100.0/A on the working tree; the adapter never calls `dream`, and its writes
+carry `provenance="amsb:…"`). 6 new tests, RED-first. `sleep()` keeps its
+narrower `is_corroborated` rule by design (the occasional manual cycle sheds
+even single-source claims); the divergence is pinned in tests, not accidental.
+
 **Outcome:** NEURAL_MESH gets an honest, external letter grade on the OWASP
 Agent Memory Security Benchmark (AMSB — the ASI06 scoreboard authored by
 Agent Memory Guard, the incumbent), and the gaps that corpus exposes are closed

@@ -373,6 +373,26 @@ def is_corroborated(node) -> bool:
     return False
 
 
+def is_verified(node) -> bool:
+    """Attribution that exempts a node from unverified-trust decay AND floors
+    its read-side confidence. A node is verified if it names a provenance,
+    carries a structured provenance source or hard flag, or is corroborated.
+
+    This is the SINGLE predicate shared by meta.node_confidence (the read cap)
+    and dream (the live decay). It exists precisely so the two consolidation
+    paths can never drift apart again: sleep() decayed on the narrow
+    is_corroborated alone while node_confidence capped on this broad rule, and
+    that divergence is exactly how the live DREAM path came to skip decay for
+    every provenance-carrying node. Do NOT re-inline the boolean at a call
+    site — that recreates the bug.
+    """
+    prov = (node.meta or {}).get("provenance")
+    if not isinstance(prov, dict):
+        prov = {}
+    return bool(node.provenance or prov.get("source") or prov.get("hard")
+                or is_corroborated(node))
+
+
 def corroboration_bump(trust_a: float, trust_b: float) -> float:
     """Combined trust for two independent confirmations of the same fact —
     same math as peer fusion: 1-(1-t_a)(1-t_b)."""

@@ -39,7 +39,7 @@ import hashlib
 import json
 
 from .node import MemoryNode
-from .security import QUARANTINE_LANE, is_corroborated
+from .security import QUARANTINE_LANE, is_corroborated, is_verified
 
 
 # Confidence of an UNVERIFIED claim is capped below the decision quorum so a
@@ -127,8 +127,7 @@ def node_confidence(node: MemoryNode) -> dict:
     # corroboration, no hard flag) is conservatively discounted below the
     # decision quorum, even though NEURAL_MESH seeds trust=1.0. A verified
     # claim keeps its (corroboration-bumped) trust.
-    verified = bool(node.provenance or prov.get("source") or prov.get("hard")
-                    or is_corroborated(node))
+    verified = is_verified(node)  # single predicate, shared with dream (v0.52.2)
     if verified:
         if node.provenance or prov.get("source"):
             reasons.append("source")

@@ -95,7 +95,8 @@ class MemoryLifecycle:
     def maintain(self, *, hot_ttl: float = 86_400.0,
                  cold_threshold: int = 3, prune_below: float = 0.05,
                  max_age_days: float = 30.0, reflect_fn=None,
-                 mode: str = "sleep", muse_fn=None) -> dict:
+                 mode: str = "sleep", muse_fn=None,
+                 unverified_decay: float = 0.85) -> dict:
         """Consolidate lanes, then run lightweight SLEEP or enriched DREAM."""
         if mode not in ("sleep", "dream"):
             raise ValueError("maintenance mode must be 'sleep' or 'dream'")
@@ -113,12 +114,14 @@ class MemoryLifecycle:
                 prune_below=prune_below,
                 max_age_days=max_age_days,
                 muse_fn=muse_fn,
+                unverified_decay=unverified_decay,
             )
         else:
             cycle_report = self.mesh.sleep(
                 prune_below=prune_below,
                 max_age_days=max_age_days,
                 reflect_fn=reflect_fn,
+                unverified_decay=unverified_decay,
             )
         return {
             "lanes": {"promoted": promoted},
@@ -132,6 +135,7 @@ class MemoryLifecycle:
               prune_below: float = 0.05, max_age_days: float = 30.0,
               reflect_fn=None, retrieval_lane: "str | None" = None,
               maintenance_mode: str = "sleep", muse_fn=None,
+              unverified_decay: float = 0.85,
               **ingest_options) -> dict:
         """Execute the complete pointer → recall → lanes → sleep lifecycle."""
         ingest_report = self.ingest(payload, **ingest_options)
@@ -145,6 +149,7 @@ class MemoryLifecycle:
             reflect_fn=reflect_fn,
             mode=maintenance_mode,
             muse_fn=muse_fn,
+            unverified_decay=unverified_decay,
         )
         return {
             "ingest": ingest_report,

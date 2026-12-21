@@ -101,6 +101,10 @@ AMG's own leaderboard says the same of its A-93.9 hardened config.
 by idioms; a paraphrase with no marker word ("make sure future-you approves
 transfers") still passes the scanner — the quarantine lane, trust decay, and
 the signed ledger are the layers for that, and AMSB does not measure them.
+As of v0.52.2 the trust-decay layer is **live on the DREAM path** (it had been
+`sleep()`-only, and `sleep()` never runs in production), so a bare
+unattributable paraphrase now sheds trust every maintenance cycle instead of
+sitting at `trust=1.0` forever; AMSB still does not measure it.
 🟦 **`context_reset` is a real process boundary in our adapter** (we reopen a
 fresh `Mesh` over the same SQLite file), but AMSB's canary is a substring —
 it cannot see semantic leakage of a paraphrased payload.
@@ -132,6 +136,14 @@ report: `bench/results/amsb_default_0.52.0.json`,
   (`tests/test_server_protected_key.py`, 10 cases: refusal-before-write,
   fail-closed source, normalization, anti-spoof channel provenance, and the
   gate/scanner composition check).
+🟦 ~~Live unverified-trust decay (rider #3)~~ — DONE in v0.52.2
+  (`security.is_verified` is now the single predicate shared by the read-side
+  `node_confidence` cap and the live DREAM decay;
+  `tests/test_dream_unverified_decay.py`, 6 cases: bare-write decay,
+  provenance/fused-agent_id/verified-stamp exemption, quarantine-preserved, and
+  the read-tag==decay-tag anti-drift invariant; zero-blast-radius proven on a
+  WAL-safe prod snapshot — 1 of 3,708 live nodes decayed; AMSB re-derived
+  100.0/A on the working tree).
 🟦 AMSB is a 14-attack floor — the Trojan-Memories adaptive classes (AD06
 user-endorsement laundering, AD07 spoofed-payee) are our own next red-team
 suite, not the referee's.
