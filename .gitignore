@@ -32,3 +32,21 @@ data/
 # Local backups
 *.bak
 *.bak-*
+
+# Live SQLite WAL/SHM (never commit production memory data)
+*.db-wal
+*.db-shm
+
+# Root-level dream run output (keep scripts/* tooling tracked)
+/dream_*.json
+/dream_*.log
+/dream_*.err
+/dream_*.meta
+/dream_*.sh
+/last_dream_llm.json
+
+# Host admin helper that reboots the box; kept local-only
+scripts/patch_and_reboot.sh
+
+# Generated benchmark reports (re-run bench_recall.py instead)
+reports/bench-*.json
