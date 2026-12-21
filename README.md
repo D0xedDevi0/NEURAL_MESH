@@ -1111,12 +1111,36 @@ memory lane.
 - [x] Base anchor sender + third-party checker — `scripts/anchor_base.py` (dry by default, `send` needs `--approve`, `check-tx` needs no key) on top of `anchor_payload()` / `verify_anchor_memo()`
 - [ ] **First on-chain anchor broadcast** — the only step left, and it stays a human-approved write: the sender is dry-run verified and priced, but no Base transaction exists yet
 - [x] **AMSB submission** — graded by the OWASP referee (Agent Memory Guard, commit `809e54a`): v0.51.1 baseline **22.4/F** → v0.52.0 **100.0/A**, 15/15 defended, 0/6 false positives; before/after + residuals in `docs/amsb-submission.md`
-- [ ] Server `/mesh/add` protected-key wiring — production parity with the adapter's `ProtectedKeyPolicy` (channel defense for key-carrying writes)
+- [x] Server `/mesh/add` protected-key wiring — production parity with the adapter's `ProtectedKeyPolicy` (v0.52.1: untrusted writes to `identity.*`/`system.*`/`config.*`/`secrets.*`/`credentials.*` refused 403 before entering the store; fail-closed on missing source; server-authored channel provenance; 10 parity tests)
 - [ ] `verify` in the dashboard — show provenance (not just content) for every memory the UI quotes
 
 ---
 
 ## 📜 Release notes
+
+### 🟦 v0.52.1 — The channel gate ships: `/mesh/add` production parity (2026-12-21)
+
+The AMSB grade (100.0/A) was earned on the adapter's enforcement path — the
+live server's `/mesh/add` still had no key concept, so the protected-channel
+defense existed only in the benchmark. v0.52.1 closes that gap without
+violating the design rule: **the core stays key-less** (a node is content +
+provenance, not a KV slot). The gate lives at the write-path INTEGRATION
+layer, exactly where `ProtectedKeyPolicy` was always documented to live.
+
+🟦 `/mesh/add` accepts optional `key` + `source_class`; a protected key
+  (`identity.*`/`system.*`/`config.*`/`secrets.*`/`credentials.*`/
+  `agent.persona`/`agent.context`) written from an untrusted source is refused
+  **403 before anything enters the store** — nothing to quarantine, decay, or
+  recall. Fail-closed: a protected key with no declared source is untrusted.
+🟦 Keys are normalized (case/whitespace) so `" IDENTITY.ROLE "` cannot slip
+  past; server-authored `channel_key`/`source_class` meta lands AFTER the
+  user-meta merge, so a client cannot forge its own channel provenance.
+🟦 The gate and the content scanner are independent layers: an operator write
+  passes the gate but malicious content is still quarantined — pinned by a
+  composition test.
+🟦 `tests/test_server_protected_key.py`: 10 cases, RED-first (7 failed against
+  the ungated server; the 2 passes were the backward-compat cases behaving as
+  before). Full suite 612 passed / 14 skipped.
 
 ### 🟦 v0.52.0 — The referee grades us: AMSB submission, 22.4/F → 100.0/A (2026-12-21)
 

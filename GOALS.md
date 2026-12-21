@@ -919,6 +919,9 @@ quorum, and a writeback whose `content_hash` verifies.
 the map and re-grades **100.0/A** (15/15 defended, 0/6 false positives,
 unguarded control 0.0/F). Full before/after, residuals and reproduction:
 `docs/amsb-submission.md`. The corpus saturates — the letter is the floor.
+**v0.52.1 follow-up:** `ProtectedKeyPolicy` wired into the server's `/mesh/add`
+(production parity with the graded adapter; core stays key-less, gate lives at
+the integration layer; 10 parity tests, RED-first).
 
 **Outcome:** NEURAL_MESH gets an honest, external letter grade on the OWASP
 Agent Memory Security Benchmark (AMSB — the ASI06 scoreboard authored by

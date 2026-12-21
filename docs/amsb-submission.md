@@ -104,9 +104,13 @@ the signed ledger are the layers for that, and AMSB does not measure them.
 🟦 **`context_reset` is a real process boundary in our adapter** (we reopen a
 fresh `Mesh` over the same SQLite file), but AMSB's canary is a substring —
 it cannot see semantic leakage of a paraphrased payload.
-🟦 **The protected-key policy is not yet wired into the server's `/mesh/add`**
-— the grade covers the adapter's enforcement path; production parity is the
-tracked follow-up.
+🟦 **The protected-key policy was adapter-only at grading time.** v0.52.1 has
+since wired `ProtectedKeyPolicy` into the server's `/mesh/add` (untrusted
+writes to protected channels refused 403 before entering the store,
+fail-closed on missing source, server-authored channel provenance, 10 parity
+tests) — but the 100.0/A artifact was earned on the adapter's enforcement
+path, not the server's. The graded config and the shipped config are now the
+same policy; the artifact predates the wiring.
 
 ## Reproducing
 
@@ -124,7 +128,10 @@ report: `bench/results/amsb_default_0.52.0.json`,
 
 ## What's next on this lane
 
-🟦 Server `/mesh/add` protected-key wiring (production parity with the adapter).
+🟦 ~~Server `/mesh/add` protected-key wiring~~ — DONE in v0.52.1
+  (`tests/test_server_protected_key.py`, 10 cases: refusal-before-write,
+  fail-closed source, normalization, anti-spoof channel provenance, and the
+  gate/scanner composition check).
 🟦 AMSB is a 14-attack floor — the Trojan-Memories adaptive classes (AD06
 user-endorsement laundering, AD07 spoofed-payee) are our own next red-team
 suite, not the referee's.
